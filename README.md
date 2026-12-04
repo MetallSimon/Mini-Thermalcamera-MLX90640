@@ -44,7 +44,7 @@ The OpenOCD configuration is in `tools/cam.cfg`. It uses `set CPUTAPID 0`, which
 
 ## Back up the stock firmware first
 
-Before flashing, dump the original firmware so you can restore it later. The backup script is in `tools/`. Keep the backup file private: it is the vendor's firmware and should not be committed to this repository.
+Before flashing, dump the original firmware so you can restore it later. The backup script is in `tools/`.
 
 ## Project layout
 
