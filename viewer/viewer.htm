@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Thermalcam viewer</title>
+<style>
+body{background:#111;color:#ddd;font:14px system-ui,sans-serif;margin:16px}
+#wrap{display:flex;gap:16px;flex-wrap:wrap}
+canvas{background:#000;image-rendering:auto;cursor:crosshair}
+.panel{min-width:230px}
+.panel div{margin:6px 0}
+button,select,input{font:inherit;background:#222;color:#ddd;border:1px solid #444;border-radius:4px;padding:3px 6px}
+button:hover{background:#333}
+.big{font-size:28px;font-weight:600}
+.muted{color:#888}
+#bar{width:24px;height:480px}
+</style></head><body>
+<h3 style="margin:0 0 10px">Thermalcam live viewer</h3>
+<div id="wrap">
+ <canvas id="cv" width="640" height="480"></canvas>
+ <canvas id="bar" width="24" height="480"></canvas>
+ <div class="panel">
+  <div><button id="conn">Connect camera</button> <span id="st" class="muted">not connected</span></div>
+  <div class="muted">On the camera: Menu &rarr; "USB stream"</div>
+  <hr>
+  <div>Cursor: <span id="cur" class="big">-</span></div>
+  <div>Centre: <b id="ctr">-</b> &nbsp; Ta: <span id="ta">-</span></div>
+  <div>Min: <b id="mn">-</b> &nbsp; Max: <b id="mx">-</b></div>
+  <div class="muted">Frames/s: <span id="fps">-</span></div>
+  <hr>
+  <div>Palette <select id="pal"><option>Iron</option><option>Rainbow</option><option>White hot</option><option>Black hot</option></select></div>
+  <div><label><input type="checkbox" id="auto" checked> Auto range</label></div>
+  <div>Min <input id="rmin" type="number" value="15" style="width:60px"> Max <input id="rmax" type="number" value="40" style="width:60px"> &deg;C</div>
+  <div><label><input type="checkbox" id="smooth" checked> Smooth</label> <label><input type="checkbox" id="mirror" checked> Mirror</label> <label><input type="checkbox" id="marks" checked> Markers</label></div>
+  <div><button id="pause">Pause</button> <button id="png">Save PNG</button> <button id="csv">Save CSV</button></div>
+ </div>
+</div>
+<script>
+const W=32,H=24,N=W*H,FRAME=12+2*N;
+const cv=document.getElementById('cv'),cx=cv.getContext('2d');
+const off=document.createElement('canvas');off.width=W;off.height=H;const ox=off.getContext('2d');const img=ox.createImageData(W,H);
+const $=id=>document.getElementById(id);
+const PALS=[[[0,0,0,0],[50,40,0,140],[100,170,0,150],[160,235,80,0],[210,255,190,0],[255,255,255,230]],
+ [[0,0,0,90],[45,0,0,255],[90,0,220,255],[135,0,230,0],[180,255,255,0],[225,255,0,0],[255,255,255,255]],
+ [[0,0,0,0],[255,255,255,255]],[[0,255,255,255],[255,0,0,0]]];
+let lut=[];
+function buildLut(){const k=PALS[$('pal').selectedIndex];lut=[];for(let i=0;i<256;i++){let s=0;while(s<k.length-2&&i>k[s+1][0])s++;
+ const a=k[s][0],b=k[s+1][0],w=b>a?(i-a)/(b-a):0;lut.push([0,1,2].map(c=>Math.round(k[s][c+1]+(k[s+1][c+1]-k[s][c+1])*w)));}
+ const bx=$('bar').getContext('2d');for(let y=0;y<480;y++){const c=lut[255-Math.floor(y*255/479)];bx.fillStyle=`rgb(${c})`;bx.fillRect(0,y,24,1);}}
+buildLut();$('pal').onchange=()=>{buildLut();draw();};
+let t=null,ta=0,paused=false,frames=0,lastFps=performance.now(),mouse=null;
+const fmt=v=>v.toFixed(1)+' °C';
+function px(x,y){return $('mirror').checked?y*W+(W-1-x):y*W+x;}   /* screen column -> sensor pixel */
+function draw(){
+ if(!t)return;
+ let mn=1e9,mx=-1e9,imn=0,imx=0;for(let i=0;i<N;i++){if(t[i]<mn){mn=t[i];imn=i}if(t[i]>mx){mx=t[i];imx=i}}
+ let lo=mn,hi=mx;if(!$('auto').checked){lo=+$('rmin').value;hi=+$('rmax').value;}
+ const span=Math.max(hi-lo,2);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){let v=Math.round((t[px(x,y)]-lo)*255/span);v=v<0?0:v>255?255:v;const c=lut[v],o=(y*W+x)*4;img.data[o]=c[0];img.data[o+1]=c[1];img.data[o+2]=c[2];img.data[o+3]=255;}
+ ox.putImageData(img,0,0);cx.imageSmoothingEnabled=$('smooth').checked;cx.drawImage(off,0,0,640,480);
+ cx.strokeStyle='#fff';cx.lineWidth=1;cx.beginPath();cx.moveTo(312,240.5);cx.lineTo(328,240.5);cx.moveTo(320.5,232);cx.lineTo(320.5,248);cx.stroke();
+ if($('marks').checked){for(const [i,col] of [[imx,'#fff'],[imn,'#0ff']]){let sx=i%W;if($('mirror').checked)sx=W-1-sx;const sy=Math.floor(i/W);
+   cx.strokeStyle=col;cx.lineWidth=2;cx.strokeRect(sx*20+2,sy*20+2,16,16);}}
+ const c=(t[11*W+15]+t[11*W+16]+t[12*W+15]+t[12*W+16])/4;
+ $('ctr').textContent=fmt(c);$('mn').textContent=fmt(mn);$('mx').textContent=fmt(mx);$('ta').textContent=fmt(ta);
+ if(mouse){const v=t[px(mouse[0],mouse[1])];$('cur').textContent=fmt(v);}
+}
+cv.onmousemove=e=>{const r=cv.getBoundingClientRect();mouse=[Math.min(W-1,Math.floor((e.clientX-r.left)/r.width*W)),Math.min(H-1,Math.floor((e.clientY-r.top)/r.height*H))];draw();};
+cv.onmouseleave=()=>{mouse=null;$('cur').textContent='-';};
+for(const id of ['auto','rmin','rmax','smooth','mirror','marks'])$(id).onchange=draw;
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause';};
+function stamp(){return new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');}
+function dl(url,name){const a=document.createElement('a');a.href=url;a.download=name;a.click();}
+$('png').onclick=()=>dl(cv.toDataURL('image/png'),'thermal-'+stamp()+'.png');
+$('csv').onclick=()=>{if(!t)return;let s='';for(let y=0;y<H;y++){const r=[];for(let x=0;x<W;x++)r.push(t[px(x,y)].toFixed(2));s+=r.join(';')+'\n';}
+ dl(URL.createObjectURL(new Blob([s],{type:'text/csv'})),'thermal-'+stamp()+'.csv');};
+
+/* ---- protocol: "TCAM" ver flags ta(int16 0.01C) emis pal counter(u16) + 768 x int16 (0.01 C), little endian ---- */
+let buf=new Uint8Array(0);
+function feed(chunk){
+ const nb=new Uint8Array(buf.length+chunk.length);nb.set(buf);nb.set(chunk,buf.length);buf=nb;
+ for(;;){let i=0;while(i+4<=buf.length&&!(buf[i]==84&&buf[i+1]==67&&buf[i+2]==65&&buf[i+3]==77))i++;
+  if(i)buf=buf.slice(i);if(buf.length<FRAME)return;
+  const dv=new DataView(buf.buffer,buf.byteOffset,FRAME);
+  if(dv.getUint8(4)===1){ta=dv.getInt16(6,true)/100;const nt=new Float32Array(N);for(let k=0;k<N;k++)nt[k]=dv.getInt16(12+2*k,true)/100;
+   frames++;if(!paused){t=nt;draw();}}
+  buf=buf.slice(FRAME);}
+}
+setInterval(()=>{const now=performance.now();$('fps').textContent=(frames*1000/(now-lastFps)).toFixed(1);frames=0;lastFps=now;},2000);
+if(typeof module!=='undefined')module.exports={feed,get t(){return t},get ta(){return ta}};
+
+$('conn').onclick=async()=>{
+ if(!('serial' in navigator)){$('st').textContent='Web Serial not available - use Chrome or Edge';return;}
+ try{const port=await navigator.serial.requestPort({filters:[{usbVendorId:0x1209}]});
+  await port.open({baudRate:115200});$('st').textContent='connected';
+  const w=port.writable.getWriter();await w.write(new TextEncoder().encode('S'));w.releaseLock();
+  const r=port.readable.getReader();
+  for(;;){const {value,done}=await r.read();if(done)break;if(value)feed(value);}
+ }catch(e){$('st').textContent='error: '+e.message;}
+};
+</script></body></html>
